@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Backrooms - 無限延伸的 3D 後室</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 引入 Tone.js 用於合成環境音效、腳步聲與驚嚇音效 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Noto+Sans+TC:wght@400;700&display=swap');
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0a0a08;
+            font-family: 'Share Tech Mono', 'Noto Sans TC', monospace;
+        }
+
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* VHS 錄影帶濾鏡與掃描線特效 */
+        .vhs-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 10;
+            background: 
+                linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%),
+                radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.65) 100%);
+            background-size: 100% 4px, 100% 100%;
+            box-shadow: inset 0 0 80px rgba(0,0,0,0.8);
+        }
+
+        /* 錄影機閃爍紅點 */
+        @keyframes blink {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+        .rec-dot {
+            animation: blink 1.2s infinite;
+        }
+
+        /* 驚嚇畫面劇烈震動 */
+        @keyframes jumpscare-shake {
+            0% { transform: translate(0, 0) scale(1); }
+            10% { transform: translate(-14px, 10px) scale(1.06); }
+            20% { transform: translate(12px, -12px) scale(1.08); }
+            30% { transform: translate(-16px, -8px) scale(1.05); }
+            40% { transform: translate(14px, 14px) scale(1.09); }
+            50% { transform: translate(-10px, 12px) scale(1.07); }
+            60% { transform: translate(12px, -10px) scale(1.04); }
+            70% { transform: translate(-8px, -14px) scale(1.06); }
+            80% { transform: translate(10px, 8px) scale(1.03); }
+            90% { transform: translate(-6px, 6px) scale(1.01); }
+            100% { transform: translate(0, 0) scale(1); }
+        }
+        .scare-active {
+            animation: jumpscare-shake 0.45s cubic-bezier(.36,.07,.19,.97) both;
+        }
+
+        /* 虛擬搖桿樣式 (所有裝置皆顯示，支援觸控與滑鼠拖曳) */
+        #joystick-zone {
+            position: fixed;
+            bottom: 30px;
+            left: 30px;
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            background: rgba(255, 255, 200, 0.14);
+            border: 2px solid rgba(255, 255, 200, 0.4);
+            z-index: 25;
+            touch-action: none;
+            cursor: grab;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        }
+        #joystick-zone:active {
+            cursor: grabbing;
+        }
+
+        #joystick-knob {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 48px;
+            height: 48px;
+            margin-top: -24px;
+            margin-left: -24px;
+            border-radius: 50%;
+            background: rgba(230, 220, 150, 0.6);
+            border: 1px solid rgba(255, 255, 220, 0.85);
+            box-shadow: 0 0 15px rgba(230, 220, 150, 0.4);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D 渲染畫布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- VHS 視覺濾鏡層 -->
+    <div class="vhs-overlay"></div>
+
+    <!-- 驚嚇紅色閃光遮罩 -->
+    <div id="jumpscare-flash" class="fixed inset-0 pointer-events-none z-20 opacity-0 transition-opacity duration-75 flex items-center justify-center bg-red-950/75 mix-blend-hard-light">
+        <div class="w-full h-full border-[16px] border-red-600/80 animate-pulse"></div>
+    </div>
+
+    <!-- HUD 錄影機介面 -->
+    <div id="hud" class="fixed inset-0 pointer-events-none z-20 p-4 sm:p-6 flex flex-col justify-between text-[#e5e0b8] opacity-85">
+        <!-- 頂部資訊 -->
+        <div class="flex justify-between items-start">
+            <div class="flex flex-col gap-1">
+                <div class="flex items-center gap-2 text-lg sm:text-xl font-bold tracking-wider">
+                    <span class="w-3 h-3 rounded-full bg-red-600 inline-block rec-dot"></span>
+                    <span>REC</span>
+                    <span class="text-xs sm:text-sm bg-[#e5e0b8]/20 px-2 py-0.5 rounded">VHS-C</span>
+                </div>
+                <div id="timestamp" class="text-xs sm:text-sm tracking-widest opacity-80">1994/08/14 03:14:07</div>
+                <div class="text-xs sm:text-sm text-yellow-200/70">LEVEL 0 // "THE LOBBY"</div>
+            </div>
+
+            <!-- 頂部控制按鈕 -->
+            <div class="pointer-events-auto flex flex-wrap justify-end items-center gap-2">
+                <button id="btn-test-scare" class="px-3 py-1.5 rounded bg-red-950/80 hover:bg-red-900 border border-red-400/40 text-red-200 text-xs sm:text-sm transition shadow-lg active:scale-95">
+                    👁️ 測試驚嚇
+                </button>
+                <button id="btn-flashlight" class="px-3 py-1.5 rounded bg-[#2a2818]/80 hover:bg-[#3d3a22] border border-[#e5e0b8]/40 text-xs sm:text-sm transition shadow-lg active:scale-95">
+                    🔦 手電筒: 關
+                </button>
+                <button id="btn-audio" class="px-3 py-1.5 rounded bg-[#2a2818]/80 hover:bg-[#3d3a22] border border-[#e5e0b8]/40 text-xs sm:text-sm transition shadow-lg active:scale-95">
+                    🔊 音效: 開
+                </button>
+            </div>
+        </div>
+
+        <!-- 中心準心 -->
+        <div class="self-center w-1.5 h-1.5 rounded-full bg-[#e5e0b8]/40"></div>
+
+        <!-- 底部資訊 -->
+        <div class="flex justify-between items-end pl-32 sm:pl-36">
+            <div class="text-xs sm:text-sm tracking-wider space-y-1">
+                <div id="coords">POS: X: 0.0 | Z: 0.0</div>
+                <div id="chunks-info" class="opacity-70 text-[11px]">ACTIVE SECTORS: 9</div>
+            </div>
+            <div class="hidden sm:block text-xs opacity-70 text-right">
+                [WASD / 搖桿] 移動 &nbsp;|&nbsp; [滑鼠拖曳 / 鎖定] 轉動視角 &nbsp;|&nbsp; [F] 手電筒
+            </div>
+        </div>
+    </div>
+
+    <!-- 虛擬搖桿 (所有裝置皆顯示，支援觸控與滑鼠拖曳) -->
+    <div id="joystick-zone" title="拖曳移動">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <!-- 開始畫面遮罩 -->
+    <div id="start-screen" class="fixed inset-0 z-30 bg-[#0d0c07]/95 flex flex-col items-center justify-center p-6 text-center text-[#e5e0b8]">
+        <div class="max-w-lg w-full border border-[#e5e0b8]/30 bg-[#1a180e]/90 p-6 sm:p-8 rounded-xl shadow-2xl space-y-6">
+            <div class="space-y-2">
+                <div class="text-xs tracking-[0.3em] text-yellow-500/80 uppercase">Warning // No-Clipped Out of Reality</div>
+                <h1 class="text-3xl sm:text-4xl font-bold tracking-widest text-[#f5f0c6]">THE BACKROOMS</h1>
+                <p class="text-sm text-[#c7c29b] leading-relaxed pt-2">
+                    如果你不小心在錯誤的地方脫離了現實，你最終會來到後室。這裡只有潮濕舊地毯的臭味、令人發狂的單調黃色、以及日光燈管永無止境的最高音量嗡嗡聲。
+                </p>
+            </div>
+
+            <div class="bg-black/40 p-4 rounded-lg text-left text-xs sm:text-sm space-y-2 border border-[#e5e0b8]/15 text-[#d4cfa8]">
+                <div class="font-bold text-yellow-300/90">操作說明：</div>
+                <p>🕹️ <b>通用操作：</b>使用左下角 <b>虛擬搖桿</b> 移動，滑動或拖曳畫面旋轉視角。</p>
+                <p>💻 <b>鍵盤快捷：</b><b>W A S D</b> 移動，<b>Shift</b> 疾走，<b>F</b> 開關手電筒。小心潛伏在轉角的「實體」...</p>
+            </div>
+
+            <button id="start-btn" class="w-full py-3.5 px-6 rounded-lg bg-[#d4c86a] hover:bg-[#e6da7a] text-[#14130a] font-bold text-base sm:text-lg tracking-widest transition transform hover:scale-[1.02] active:scale-95 shadow-[0_0_20px_rgba(212,200,106,0.4)] cursor-pointer">
+                進入 LEVEL 0
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. 全域變數與環境設定
+         * ============================================================================
+         */
+        let camera, scene, renderer;
+        let clock = new THREE.Clock();
+
+        // 迷宮區塊 (Chunk) 尺寸與參數
+        const CELL_SIZE = 4.0;          // 每個格子的寬度 (公尺)
+        const WALL_HEIGHT = 3.6;        // 天花板高度 (公尺)
+        const CHUNK_GRID_SIZE = 8;      // 每個區塊包含 8x8 個格子
+        const CHUNK_WORLD_SIZE = CELL_SIZE * CHUNK_GRID_SIZE; // 單一區塊 32 公尺
+        const RENDER_RADIUS = 1;        // 玩家周圍保留 3x3 個區塊 (效能與視野平衡)
+
+        // 已生成的區塊快取: key = "cx,cz", value = { group, colliders }
+        const loadedChunks = new Map();
+        const pendingChunkCoords = [];
+        let lastPlayerChunk = { cx: null, cz: null };
+
+        // 玩家狀態與物理參數
+        const player = {
+            position: new THREE.Vector3(0, 1.65, 0),
+            yaw: 0,
+            pitch: 0,
+            walkSpeed: 4.5,
+            sprintSpeed: 7.6,
+            radius: 0.45,
+            bobTimer: 0,
+            isMoving: false
+        };
+
+        // 輸入狀態
+        const keys = {};
+        const joystick = { active: false, dx: 0, dy: 0 };
+        let isPointerLocked = false;
+        let lastTouchLook = null;
+        let isMouseDraggingLook = false;
+        let lastMouseLook = null;
+
+        // 遊戲與音效開關
+        let isGameStarted = false;
+        let isFlashlightOn = false;
+        let isAudioEnabled = true;
+        let audioInitialized = false;
+
+        // 共享材質與幾何體 (避免重複建立造成記憶體與效能浪費)
+        let sharedGeometries = {};
+        let sharedMaterials = {};
+
+        // 光源物件
+        let flashlight;
+        let playerAmbientLight;
+
+        // Tone.js 音效合成器
+        let humSynth, humFilter, footstepSynth, scareSynth, scareNoise;
+        let lastStepTime = 0;
+
+        // 後室實體 (The Bacteria) 與 Jumpscare 系統狀態
+        let entityMesh;
+        const entityState = {
+            active: false,
+            timer: 0,
+            cooldown: 14,
+            distanceWalked: 0,
+            isJumpscaring: false,
+            scareDuration: 0
+        };
+
+        /**
+         * ============================================================================
+         * 2. 程式化生成後室經典材質 (無外部圖片依賴)
+         * ============================================================================
+         */
+        function createBackroomsTextures() {
+            // 2.1 泛黃潮濕條紋壁紙紋理
+            const wallCanvas = document.createElement('canvas');
+            wallCanvas.width = 512;
+            wallCanvas.height = 512;
+            const wCtx = wallCanvas.getContext('2d');
+
+            wCtx.fillStyle = '#c8b856';
+            wCtx.fillRect(0, 0, 512, 512);
+
+            wCtx.fillStyle = 'rgba(155, 138, 48, 0.35)';
+            for (let x = 0; x < 512; x += 16) {
+                wCtx.fillRect(x, 0, 4, 512);
+            }
+
+            for (let i = 0; i < 4500; i++) {
+                const nx = Math.random() * 512;
+                const ny = Math.random() * 512;
+                const alpha = Math.random() * 0.08;
+                wCtx.fillStyle = Math.random() > 0.5 ? `rgba(60,50,10,${alpha})` : `rgba(255,248,190,${alpha})`;
+                wCtx.fillRect(nx, ny, 2, 2);
+            }
+
+            for (let i = 0; i < 7; i++) {
+                const sx = Math.random() * 512;
+                const sy = Math.random() * 512;
+                const sr = 35 + Math.random() * 85;
+                const grad = wCtx.createRadialGradient(sx, sy, 5, sx, sy, sr);
+                grad.addColorStop(0, 'rgba(92, 82, 32, 0.28)');
+                grad.addColorStop(0.7, 'rgba(110, 98, 40, 0.12)');
+                grad.addColorStop(1, 'rgba(110, 98, 40, 0)');
+                wCtx.fillStyle = grad;
+                wCtx.beginPath();
+                wCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+                wCtx.fill();
+            }
+
+            wCtx.fillStyle = '#756829';
+            wCtx.fillRect(0, 512 - 28, 512, 28);
+            wCtx.fillStyle = '#4e4519';
+            wCtx.fillRect(0, 512 - 30, 512, 2);
+
+            const wallTexture = new THREE.CanvasTexture(wallCanvas);
+            wallTexture.wrapS = THREE.RepeatWrapping;
+            wallTexture.wrapT = THREE.RepeatWrapping;
+
+            // 2.2 潮濕髒污舊地毯紋理
+            const floorCanvas = document.createElement('canvas');
+            floorCanvas.width = 512;
+            floorCanvas.height = 512;
+            const fCtx = floorCanvas.getContext('2d');
+
+            fCtx.fillStyle = '#7e7343';
+            fCtx.fillRect(0, 0, 512, 512);
+
+            for (let i = 0; i < 12000; i++) {
+                const fx = Math.random() * 512;
+                const fy = Math.random() * 512;
+                fCtx.fillStyle = Math.random() > 0.5 ? 'rgba(40,35,15,0.16)' : 'rgba(180,168,105,0.12)';
+                fCtx.fillRect(fx, fy, 2, 2);
+            }
+
+            for (let i = 0; i < 6; i++) {
+                const mx = Math.random() * 512;
+                const my = Math.random() * 512;
+                const mr = 40 + Math.random() * 90;
+                const mGrad = fCtx.createRadialGradient(mx, my, 10, mx, my, mr);
+                mGrad.addColorStop(0, 'rgba(45, 42, 20, 0.25)');
+                mGrad.addColorStop(1, 'rgba(45, 42, 20, 0)');
+                fCtx.fillStyle = mGrad;
+                fCtx.beginPath();
+                fCtx.arc(mx, my, mr, 0, Math.PI * 2);
+                fCtx.fill();
+            }
+
+            const floorTexture = new THREE.CanvasTexture(floorCanvas);
+            floorTexture.wrapS = THREE.RepeatWrapping;
+            floorTexture.wrapT = THREE.RepeatWrapping;
+            floorTexture.repeat.set(CHUNK_GRID_SIZE, CHUNK_GRID_SIZE);
+
+            // 2.3 辦公室格柵天花板紋理
+            const ceilCanvas = document.createElement('canvas');
+            ceilCanvas.width = 256;
+            ceilCanvas.height = 256;
+            const cCtx = ceilCanvas.getContext('2d');
+
+            cCtx.fillStyle = '#8f8a6e';
+            cCtx.fillRect(0, 0, 256, 256);
+
+            for (let i = 0; i < 2000; i++) {
+                cCtx.fillStyle = `rgba(50,50,40,${Math.random() * 0.12})`;
+                cCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+            }
+
+            cCtx.strokeStyle = '#4a4736';
+            cCtx.lineWidth = 4;
+            for (let g = 0; g <= 256; g += 64) {
+                cCtx.beginPath();
+                cCtx.moveTo(g, 0);
+                cCtx.lineTo(g, 256);
+                cCtx.stroke();
+
+                cCtx.beginPath();
+                cCtx.moveTo(0, g);
+                cCtx.lineTo(256, g);
+                cCtx.stroke();
+            }
+
+            const ceilingTexture = new THREE.CanvasTexture(ceilCanvas);
+            ceilingTexture.wrapS = THREE.RepeatWrapping;
+            ceilingTexture.wrapT = THREE.RepeatWrapping;
+            ceilingTexture.repeat.set(CHUNK_GRID_SIZE * 2, CHUNK_GRID_SIZE * 2);
+
+            return { wallTexture, floorTexture, ceilingTexture };
+        }
+
+        function initSharedAssets() {
+            const { wallTexture, floorTexture, ceilingTexture } = createBackroomsTextures();
+
+            sharedGeometries = {
+                floor: new THREE.PlaneGeometry(CHUNK_WORLD_SIZE, CHUNK_WORLD_SIZE),
+                ceiling: new THREE.PlaneGeometry(CHUNK_WORLD_SIZE, CHUNK_WORLD_SIZE),
+                wallSeg: new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, 0.28),
+                pillar: new THREE.BoxGeometry(0.75, WALL_HEIGHT, 0.75),
+                lightHousing: new THREE.BoxGeometry(1.6, 0.12, 0.55),
+                lightTube: new THREE.PlaneGeometry(1.4, 0.36)
+            };
+
+            sharedMaterials = {
+                floor: new THREE.MeshLambertMaterial({ map: floorTexture }),
+                ceiling: new THREE.MeshLambertMaterial({ map: ceilingTexture }),
+                wall: new THREE.MeshLambertMaterial({ map: wallTexture }),
+                pillar: new THREE.MeshLambertMaterial({ map: wallTexture, color: 0xe6d875 }),
+                lightHousing: new THREE.MeshBasicMaterial({ color: 0x3b382a }),
+                lightOn: new THREE.MeshBasicMaterial({ color: 0xfffce0 }),
+                lightDim: new THREE.MeshBasicMaterial({ color: 0x7a7552 })
+            };
+        }
+
+        /**
+         * ============================================================================
+         * 3. 確定性偽亂數與無限迷宮區塊生成演算法
+         * ============================================================================
+         */
+        function seededRandom(x, z, salt = 0) {
+            let h = Math.imul(x ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(z ^ 0xc2b2ae35, 0x27d4eb2f) ^ Math.imul(salt, 0x165667b1);
+            h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+            return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+
+        function generateChunk(cx, cz) {
+            const key = `${cx},${cz}`;
+            if (loadedChunks.has(key)) return;
+
+            const chunkGroup = new THREE.Group();
+            const colliders = [];
+
+            const originX = cx * CHUNK_WORLD_SIZE;
+            const originZ = cz * CHUNK_WORLD_SIZE;
+
+            const floorMesh = new THREE.Mesh(sharedGeometries.floor, sharedMaterials.floor);
+            floorMesh.rotation.x = -Math.PI / 2;
+            floorMesh.position.set(originX + CHUNK_WORLD_SIZE / 2, 0, originZ + CHUNK_WORLD_SIZE / 2);
+            chunkGroup.add(floorMesh);
+
+            const ceilMesh = new THREE.Mesh(sharedGeometries.ceiling, sharedMaterials.ceiling);
+            ceilMesh.rotation.x = Math.PI / 2;
+            ceilMesh.position.set(originX + CHUNK_WORLD_SIZE / 2, WALL_HEIGHT, originZ + CHUNK_WORLD_SIZE / 2);
+            chunkGroup.add(ceilMesh);
+
+            for (let gx = 0; gx < CHUNK_GRID_SIZE; gx++) {
+                for (let gz = 0; gz < CHUNK_GRID_SIZE; gz++) {
+                    const worldGx = cx * CHUNK_GRID_SIZE + gx;
+                    const worldGz = cz * CHUNK_GRID_SIZE + gz;
+
+                    const cellCenterX = originX + (gx + 0.5) * CELL_SIZE;
+                    const cellCenterZ = originZ + (gz + 0.5) * CELL_SIZE;
+
+                    const isSpawnSafeZone = Math.abs(worldGx) <= 1 && Math.abs(worldGz) <= 1;
+
+                    if (!isSpawnSafeZone) {
+                        const rPillar = seededRandom(worldGx, worldGz, 101);
+                        if (rPillar < 0.14) {
+                            const pillar = new THREE.Mesh(sharedGeometries.pillar, sharedMaterials.pillar);
+                            pillar.position.set(cellCenterX, WALL_HEIGHT / 2, cellCenterZ);
+                            chunkGroup.add(pillar);
+
+                            colliders.push({
+                                minX: cellCenterX - 0.375,
+                                maxX: cellCenterX + 0.375,
+                                minZ: cellCenterZ - 0.375,
+                                maxZ: cellCenterZ + 0.375
+                            });
+                        }
+                    }
+
+                    const rNorth = seededRandom(worldGx, worldGz, 202);
+                    const blocksSpawnNorth = (worldGx === 0 && worldGz === 0) || (worldGx === 0 && worldGz === -1);
+                    if (!blocksSpawnNorth && rNorth < 0.34) {
+                        const wallZ = originZ + gz * CELL_SIZE;
+                        const wall = new THREE.Mesh(sharedGeometries.wallSeg, sharedMaterials.wall);
+                        wall.position.set(cellCenterX, WALL_HEIGHT / 2, wallZ);
+                        chunkGroup.add(wall);
+
+                        colliders.push({
+                            minX: cellCenterX - CELL_SIZE / 2,
+                            maxX: cellCenterX + CELL_SIZE / 2,
+                            minZ: wallZ - 0.14,
+                            maxZ: wallZ + 0.14
+                        });
+                    }
+
+                    const rWest = seededRandom(worldGx, worldGz, 303);
+                    const blocksSpawnWest = (worldGx === 0 && worldGz === 0) || (worldGx === -1 && worldGz === 0);
+                    if (!blocksSpawnWest && rWest < 0.34) {
+                        const wallX = originX + gx * CELL_SIZE;
+                        const wall = new THREE.Mesh(sharedGeometries.wallSeg, sharedMaterials.wall);
+                        wall.rotation.y = Math.PI / 2;
+                        wall.position.set(wallX, WALL_HEIGHT / 2, cellCenterZ);
+                        chunkGroup.add(wall);
+
+                        colliders.push({
+                            minX: wallX - 0.14,
+                            maxX: wallX + 0.14,
+                            minZ: cellCenterZ - CELL_SIZE / 2,
+                            maxZ: cellCenterZ + CELL_SIZE / 2
+                        });
+                    }
+
+                    if (gx % 2 === 1 && gz % 2 === 1) {
+                        const rLight = seededRandom(worldGx, worldGz, 404);
+                        if (rLight < 0.72) {
+                            const housing = new THREE.Mesh(sharedGeometries.lightHousing, sharedMaterials.lightHousing);
+                            housing.position.set(cellCenterX, WALL_HEIGHT - 0.06, cellCenterZ);
+                            chunkGroup.add(housing);
+
+                            const isFlickering = rLight < 0.18;
+                            const tubeMat = isFlickering ? sharedMaterials.lightDim : sharedMaterials.lightOn;
+                            const tube = new THREE.Mesh(sharedGeometries.lightTube, tubeMat);
+                            tube.rotation.x = Math.PI / 2;
+                            tube.position.set(cellCenterX, WALL_HEIGHT - 0.125, cellCenterZ);
+                            chunkGroup.add(tube);
+                        }
+                    }
+                }
+            }
+
+            scene.add(chunkGroup);
+            loadedChunks.set(key, { group: chunkGroup, colliders });
+        }
+
+        function updateChunks(immediateAll = false) {
+            const cx = Math.floor(player.position.x / CHUNK_WORLD_SIZE);
+            const cz = Math.floor(player.position.z / CHUNK_WORLD_SIZE);
+
+            if (cx !== lastPlayerChunk.cx || cz !== lastPlayerChunk.cz || immediateAll) {
+                lastPlayerChunk = { cx, cz };
+
+                const neededKeys = new Set();
+                for (let dx = -RENDER_RADIUS; dx <= RENDER_RADIUS; dx++) {
+                    for (let dz = -RENDER_RADIUS; dz <= RENDER_RADIUS; dz++) {
+                        const ncx = cx + dx;
+                        const ncz = cz + dz;
+                        const k = `${ncx},${ncz}`;
+                        neededKeys.add(k);
+
+                        if (!loadedChunks.has(k)) {
+                            if (immediateAll) {
+                                generateChunk(ncx, ncz);
+                            } else if (!pendingChunkCoords.some(p => p.cx === ncx && p.cz === ncz)) {
+                                pendingChunkCoords.push({ cx: ncx, cz: ncz });
+                            }
+                        }
+                    }
+                }
+
+                for (const [k, chunkData] of loadedChunks.entries()) {
+                    if (!neededKeys.has(k)) {
+                        scene.remove(chunkData.group);
+                        loadedChunks.delete(k);
+                    }
+                }
+            }
+
+            if (!immediateAll && pendingChunkCoords.length > 0) {
+                const next = pendingChunkCoords.shift();
+                generateChunk(next.cx, next.cz);
+            }
+
+            document.getElementById('chunks-info').textContent = `ACTIVE SECTORS: ${loadedChunks.size}`;
+        }
+
+        /**
+         * ============================================================================
+         * 4. 碰撞偵測與滑動推離
+         * ============================================================================
+         */
+        function resolveCollisions(pos) {
+            const cx = Math.floor(pos.x / CHUNK_WORLD_SIZE);
+            const cz = Math.floor(pos.z / CHUNK_WORLD_SIZE);
+
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dz = -1; dz <= 1; dz++) {
+                    const chunk = loadedChunks.get(`${cx + dx},${cz + dz}`);
+                    if (!chunk) continue;
+
+                    for (let i = 0; i < chunk.colliders.length; i++) {
+                        const box = chunk.colliders[i];
+                        const closestX = Math.max(box.minX, Math.min(pos.x, box.maxX));
+                        const closestZ = Math.max(box.minZ, Math.min(pos.z, box.maxZ));
+
+                        const distX = pos.x - closestX;
+                        const distZ = pos.z - closestZ;
+                        const distSq = distX * distX + distZ * distZ;
+
+                        if (distSq < player.radius * player.radius) {
+                            const dist = Math.sqrt(distSq);
+                            if (dist > 0.0001) {
+                                const overlap = player.radius - dist;
+                                pos.x += (distX / dist) * overlap;
+                                pos.z += (distZ / dist) * overlap;
+                            } else {
+                                pos.z += player.radius;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 5. Tone.js 環境音效合成 (日光燈管 60Hz 低頻嗡嗡聲 + 潮濕地毯腳步聲 + 驚嚇音效)
+         * ============================================================================
+         */
+        async function initAudio() {
+            try {
+                await Tone.start();
+
+                humFilter = new Tone.Filter(180, "lowpass").toDestination();
+                const humGain = new Tone.Gain(0.14).connect(humFilter);
+
+                const osc1 = new Tone.Oscillator(60, "sawtooth").connect(humGain);
+                const osc2 = new THREE.Object3D ? new Tone.Oscillator(120, "sine").connect(humGain) : null;
+                osc1.start();
+                if (osc2) osc2.start();
+
+                const stepFilter = new Tone.Filter(420, "lowpass").toDestination();
+                footstepSynth = new Tone.NoiseSynth({
+                    noise: { type: "brown" },
+                    envelope: {
+                        attack: 0.02,
+                        decay: 0.14,
+                        sustain: 0,
+                        release: 0.05
+                    },
+                    volume: -14
+                }).connect(stepFilter);
+
+                const scareDistortion = new Tone.Distortion(0.85).toDestination();
+                scareSynth = new Tone.PolySynth(Tone.SawtoothOscillator, {
+                    volume: -2
+                }).connect(scareDistortion);
+
+                scareNoise = new Tone.NoiseSynth({
+                    noise: { type: "white" },
+                    envelope: {
+                        attack: 0.01,
+                        decay: 0.85,
+                        sustain: 0.2,
+                        release: 0.4
+                    },
+                    volume: -1
+                }).connect(scareDistortion);
+
+                audioInitialized = true;
+            } catch (e) {
+                console.warn("Audio initialization skipped:", e);
+            }
+        }
+
+        function triggerFootstep() {
+            if (!isAudioEnabled || !footstepSynth) return;
+            try {
+                footstepSynth.triggerAttackRelease("16n");
+            } catch (e) {}
+        }
+
+        function playJumpscareAudio() {
+            if (!isAudioEnabled) return;
+            try {
+                if (scareNoise) scareNoise.triggerAttackRelease("0.9");
+                if (scareSynth) {
+                    scareSynth.triggerAttackRelease(["C1", "C#1", "F#4", "G4", "D#5"], "0.85");
+                }
+            } catch (e) {}
+        }
+
+        /**
+         * ============================================================================
+         * 5.5 後室怪物實體 (The Bacteria) 建立與突發驚嚇控制
+         * ============================================================================
+         */
+        function createBackroomsEntity() {
+            const group = new THREE.Group();
+            const blackMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.45, 6), blackMat);
+            torso.position.y = 1.65;
+            torso.rotation.z = 0.12;
+            group.add(torso);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.28), blackMat);
+            head.position.set(0.08, 2.52, 0.05);
+            head.rotation.set(0.2, 0.15, -0.25);
+            group.add(head);
+
+            const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
+            leftEye.position.set(0.01, 2.55, 0.2);
+            const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat);
+            rightEye.position.set(0.15, 2.51, 0.2);
+            group.add(leftEye, rightEye);
+
+            const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 1.65, 5), blackMat);
+            leftArm.position.set(-0.28, 1.45, 0.12);
+            leftArm.rotation.set(-0.3, 0, 0.18);
+
+            const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 1.75, 5), blackMat);
+            rightArm.position.set(0.32, 1.4, 0.18);
+            rightArm.rotation.set(-0.4, 0, -0.22);
+            group.add(leftArm, rightArm);
+
+            const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 1.1, 5), blackMat);
+            leftLeg.position.set(-0.14, 0.55, 0);
+            const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 1.1, 5), blackMat);
+            rightLeg.position.set(0.14, 0.55, 0);
+            group.add(leftLeg, rightLeg);
+
+            group.visible = false;
+            scene.add(group);
+            return group;
+        }
+
+        function spawnEntityAmbush(forceFront = false) {
+            if (!entityMesh) return;
+            entityState.active = true;
+            entityState.timer = 0;
+
+            const spawnAngle = forceFront
+                ? player.yaw
+                : player.yaw + (Math.random() - 0.5) * 1.1;
+            const spawnDist = forceFront ? 6.5 : 11.5;
+
+            entityMesh.position.set(
+                player.position.x - Math.sin(spawnAngle) * spawnDist,
+                0,
+                player.position.z - Math.cos(spawnAngle) * spawnDist
+            );
+            entityMesh.visible = true;
+        }
+
+        function triggerJumpscare() {
+            if (entityState.isJumpscaring) return;
+            entityState.isJumpscaring = true;
+            entityState.scareDuration = 0.95;
+            entityState.active = false;
+            entityState.cooldown = 18;
+
+            playJumpscareAudio();
+
+            const flash = document.getElementById('jumpscare-flash');
+            const container = document.getElementById('canvas-container');
+            flash.style.opacity = '1';
+            container.classList.remove('scare-active');
+            void container.offsetWidth;
+            container.classList.add('scare-active');
+
+            if (entityMesh) {
+                entityMesh.visible = true;
+                const dirX = -Math.sin(player.yaw);
+                const dirZ = -Math.cos(player.yaw);
+                entityMesh.position.set(
+                    player.position.x + dirX * 1.05,
+                    -0.45,
+                    player.position.z + dirZ * 1.05
+                );
+                entityMesh.lookAt(player.position.x, 1.7, player.position.z);
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 6. 初始化 Three.js 場景與控制事件
+         * ============================================================================
+         */
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x1b190d);
+            scene.fog = new THREE.FogExp2(0x211e0f, 0.068);
+
+            camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
+            camera.rotation.order = 'YXZ';
+            camera.position.copy(player.position);
+
+            renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+            container.appendChild(renderer.domElement);
+
+            initSharedAssets();
+
+            const hemiLight = new THREE.HemisphereLight(0xfff5c0, 0x3a3418, 0.92);
+            scene.add(hemiLight);
+
+            playerAmbientLight = new THREE.PointLight(0xfff0a8, 0.75, 13, 1.5);
+            playerAmbientLight.position.copy(player.position);
+            scene.add(playerAmbientLight);
+
+            flashlight = new THREE.SpotLight(0xffffff, 2.2, 26, Math.PI / 5.5, 0.45, 1.2);
+            flashlight.visible = false;
+            scene.add(flashlight);
+            scene.add(flashlight.target);
+
+            entityMesh = createBackroomsEntity();
+
+            updateChunks(true);
+            setupControls();
+        }
+
+        function setupControls() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+            });
+
+            window.addEventListener('keydown', (e) => {
+                keys[e.code] = true;
+                if (e.code === 'KeyF' && isGameStarted) {
+                    toggleFlashlight();
+                }
+            });
+            window.addEventListener('keyup', (e) => {
+                keys[e.code] = false;
+            });
+
+            const canvas = renderer.domElement;
+            canvas.addEventListener('click', () => {
+                if (!isGameStarted) return;
+                if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+                    try {
+                        canvas.requestPointerLock();
+                    } catch (e) {}
+                }
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                isPointerLocked = (document.pointerLockElement === canvas);
+            });
+
+            canvas.addEventListener('mousedown', (e) => {
+                if (!isGameStarted) return;
+                isMouseDraggingLook = true;
+                lastMouseLook = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isGameStarted) return;
+                const sensitivity = 0.0024;
+                if (isPointerLocked) {
+                    player.yaw -= e.movementX * sensitivity;
+                    player.pitch -= e.movementY * sensitivity;
+                    clampPitch();
+                } else if (isMouseDraggingLook && lastMouseLook) {
+                    const dx = e.clientX - lastMouseLook.x;
+                    const dy = e.clientY - lastMouseLook.y;
+                    lastMouseLook = { x: e.clientX, y: e.clientY };
+                    player.yaw -= dx * sensitivity * 1.35;
+                    player.pitch -= dy * sensitivity * 1.35;
+                    clampPitch();
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                isMouseDraggingLook = false;
+                lastMouseLook = null;
+            });
+
+            canvas.addEventListener('touchstart', (e) => {
+                if (!isGameStarted) return;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.clientX > window.innerWidth * 0.35 || t.clientY < window.innerHeight * 0.65) {
+                        lastTouchLook = { id: t.identifier, x: t.clientX, y: t.clientY };
+                        break;
+                    }
+                }
+            }, { passive: true });
+
+            canvas.addEventListener('touchmove', (e) => {
+                if (!isGameStarted || !lastTouchLook) return;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === lastTouchLook.id) {
+                        const dx = t.clientX - lastTouchLook.x;
+                        const dy = t.clientY - lastTouchLook.y;
+                        lastTouchLook.x = t.clientX;
+                        lastTouchLook.y = t.clientY;
+
+                        const touchSens = 0.0045;
+                        player.yaw -= dx * touchSens;
+                        player.pitch -= dy * touchSens;
+                        clampPitch();
+                        break;
+                    }
+                }
+            }, { passive: true });
+
+            canvas.addEventListener('touchend', (e) => {
+                if (!lastTouchLook) return;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === lastTouchLook.id) {
+                        lastTouchLook = null;
+                        break;
+                    }
+                }
+            });
+
+            // 虛擬搖桿邏輯 (同時支援手機觸控與電腦滑鼠拖曳)
+            const joyZone = document.getElementById('joystick-zone');
+            const joyKnob = document.getElementById('joystick-knob');
+            let joyTouchId = null;
+            let isJoyMouseDown = false;
+            const maxJoyRadius = 38;
+
+            joyZone.addEventListener('touchstart', (e) => {
+                e.stopPropagation();
+                const t = e.changedTouches[0];
+                joyTouchId = t.identifier;
+                joystick.active = true;
+                updateJoystick(t.clientX, t.clientY);
+            }, { passive: false });
+
+            joyZone.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === joyTouchId) {
+                        updateJoystick(t.clientX, t.clientY);
+                    }
+                }
+            }, { passive: false });
+
+            const resetTouchJoystick = (e) => {
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === joyTouchId) {
+                        joyTouchId = null;
+                        joystick.active = false;
+                        joystick.dx = 0;
+                        joystick.dy = 0;
+                        joyKnob.style.transform = `translate(0px, 0px)`;
+                    }
+                }
+            };
+            joyZone.addEventListener('touchend', resetTouchJoystick);
+            joyZone.addEventListener('touchcancel', resetTouchJoystick);
+
+            joyZone.addEventListener('mousedown', (e) => {
+                e.stopPropagation();
+                isJoyMouseDown = true;
+                joystick.active = true;
+                updateJoystick(e.clientX, e.clientY);
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (isJoyMouseDown) {
+                    updateJoystick(e.clientX, e.clientY);
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                if (isJoyMouseDown) {
+                    isJoyMouseDown = false;
+                    joystick.active = false;
+                    joystick.dx = 0;
+                    joystick.dy = 0;
+                    joyKnob.style.transform = `translate(0px, 0px)`;
+                }
+            });
+
+            function updateJoystick(clientX, clientY) {
+                const rect = joyZone.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+
+                let dx = clientX - centerX;
+                let dy = clientY - centerY;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (dist > maxJoyRadius) {
+                    dx = (dx / dist) * maxJoyRadius;
+                    dy = (dy / dist) * maxJoyRadius;
+                }
+
+                joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+                joystick.dx = dx / maxJoyRadius;
+                joystick.dy = dy / maxJoyRadius;
+            }
+
+            document.getElementById('start-btn').addEventListener('click', async () => {
+                document.getElementById('start-screen').classList.add('hidden');
+                isGameStarted = true;
+                if (!audioInitialized) {
+                    await initAudio();
+                } else if (Tone.context.state !== 'running') {
+                    await Tone.start();
+                }
+            });
+
+            document.getElementById('btn-flashlight').addEventListener('click', toggleFlashlight);
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+            document.getElementById('btn-test-scare').addEventListener('click', async () => {
+                if (!isGameStarted) {
+                    document.getElementById('start-screen').classList.add('hidden');
+                    isGameStarted = true;
+                    if (!audioInitialized) {
+                        await initAudio();
+                    }
+                }
+                triggerJumpscare();
+            });
+        }
+
+        function clampPitch() {
+            const maxPitch = Math.PI / 2 - 0.05;
+            player.pitch = Math.max(-maxPitch, Math.min(maxPitch, player.pitch));
+        }
+
+        function toggleFlashlight() {
+            isFlashlightOn = !isFlashlightOn;
+            flashlight.visible = isFlashlightOn;
+            document.getElementById('btn-flashlight').textContent = `🔦 手電筒: ${isFlashlightOn ? '開' : '關'}`;
+        }
+
+        async function toggleAudio() {
+            if (!audioInitialized) {
+                await initAudio();
+            }
+            isAudioEnabled = !isAudioEnabled;
+            Tone.Destination.mute = !isAudioEnabled;
+            document.getElementById('btn-audio').textContent = `🔊 音效: ${isAudioEnabled ? '開' : '關'}`;
+        }
+
+        /**
+         * ============================================================================
+         * 7. 主遊戲迴圈與狀態更新
+         * ============================================================================
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            if (isGameStarted) {
+                updatePlayerMovement(dt, elapsed);
+                updateEntityAndScares(dt, elapsed);
+                updateChunks(false);
+            }
+
+            updateHUD(elapsed);
+            renderer.render(scene, camera);
+        }
+
+        function updateEntityAndScares(dt, elapsed) {
+            const flash = document.getElementById('jumpscare-flash');
+
+            if (entityState.isJumpscaring) {
+                entityState.scareDuration -= dt;
+
+                if (entityMesh) {
+                    const dirX = -Math.sin(player.yaw);
+                    const dirZ = -Math.cos(player.yaw);
+                    const jitterX = (Math.random() - 0.5) * 0.18;
+                    const jitterY = (Math.random() - 0.5) * 0.14;
+                    entityMesh.position.set(
+                        player.position.x + dirX * 0.95 + jitterX,
+                        -0.42 + jitterY,
+                        player.position.z + dirZ * 0.95
+                    );
+                    entityMesh.lookAt(player.position.x, 1.65, player.position.z);
+                    entityMesh.rotation.z += (Math.random() - 0.5) * 0.5;
+                }
+
+                flash.style.opacity = Math.random() > 0.35 ? '0.85' : '0.15';
+
+                if (entityState.scareDuration <= 0) {
+                    entityState.isJumpscaring = false;
+                    flash.style.opacity = '0';
+                    if (entityMesh) entityMesh.visible = false;
+                }
+                return;
+            }
+
+            if (entityState.active && entityMesh) {
+                entityState.timer += dt;
+                const toPlayerX = player.position.x - entityMesh.position.x;
+                const toPlayerZ = player.position.z - entityMesh.position.z;
+                const dist = Math.sqrt(toPlayerX * toPlayerX + toPlayerZ * toPlayerZ);
+
+                if (dist > 0.1) {
+                    const chaseSpeed = 8.4;
+                    entityMesh.position.x += (toPlayerX / dist) * chaseSpeed * dt;
+                    entityMesh.position.z += (toPlayerZ / dist) * chaseSpeed * dt;
+                    entityMesh.lookAt(player.position.x, 0, player.position.z);
+                    entityMesh.rotation.z = Math.sin(elapsed * 45) * 0.15;
+                }
+
+                if (dist < 1.65) {
+                    triggerJumpscare();
+                    return;
+                }
+
+                if (entityState.timer > 8) {
+                    entityState.active = false;
+                    entityMesh.visible = false;
+                    entityState.cooldown = 12;
+                }
+                return;
+            }
+
+            if (entityState.cooldown > 0) {
+                entityState.cooldown -= dt;
+            } else if (entityState.distanceWalked > 18 && Math.random() < dt * 0.18) {
+                entityState.distanceWalked = 0;
+                spawnEntityAmbush(false);
+            }
+        }
+
+        function updatePlayerMovement(dt, elapsed) {
+            let forwardInput = 0;
+            let rightInput = 0;
+
+            if (keys['KeyW'] || keys['ArrowUp']) forwardInput += 1;
+            if (keys['KeyS'] || keys['ArrowDown']) forwardInput -= 1;
+            if (keys['KeyD'] || keys['ArrowRight']) rightInput += 1;
+            if (keys['KeyA'] || keys['ArrowLeft']) rightInput -= 1;
+
+            if (joystick.active) {
+                forwardInput -= joystick.dy;
+                rightInput += joystick.dx;
+            }
+
+            const inputLen = Math.hypot(forwardInput, rightInput);
+            if (inputLen > 1) {
+                forwardInput /= inputLen;
+                rightInput /= inputLen;
+            }
+
+            player.isMoving = inputLen > 0.05;
+            const isSprinting = (keys['ShiftLeft'] || keys['ShiftRight']) && player.isMoving;
+            const currentSpeed = isSprinting ? player.sprintSpeed : player.walkSpeed;
+
+            const sinYaw = Math.sin(player.yaw);
+            const cosYaw = Math.cos(player.yaw);
+
+            const moveX = (-sinYaw * forwardInput + cosYaw * rightInput) * currentSpeed * dt;
+            const moveZ = (-cosYaw * forwardInput - sinYaw * rightInput) * currentSpeed * dt;
+
+            player.position.x += moveX;
+            player.position.z += moveZ;
+            entityState.distanceWalked += Math.sqrt(moveX * moveX + moveZ * moveZ);
+
+            resolveCollisions(player.position);
+
+            let bobOffsetY = 0;
+            let bobOffsetX = 0;
+            if (player.isMoving) {
+                const bobFreq = isSprinting ? 14 : 9.5;
+                player.bobTimer += dt * bobFreq;
+                bobOffsetY = Math.sin(player.bobTimer) * 0.065;
+                bobOffsetX = Math.cos(player.bobTimer * 0.5) * 0.04;
+
+                const stepInterval = isSprinting ? 0.32 : 0.48;
+                if (elapsed - lastStepTime > stepInterval) {
+                    lastStepTime = elapsed;
+                    triggerFootstep();
+                }
+            } else {
+                player.bobTimer = 0;
+            }
+
+            camera.position.set(
+                player.position.x + bobOffsetX,
+                player.position.y + bobOffsetY,
+                player.position.z
+            );
+            camera.rotation.y = player.yaw;
+            camera.rotation.x = player.pitch;
+
+            playerAmbientLight.position.set(player.position.x, player.position.y + 0.6, player.position.z);
+            if (isFlashlightOn) {
+                flashlight.position.copy(camera.position);
+                const forwardDir = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation);
+                flashlight.target.position.copy(camera.position).add(forwardDir);
+                flashlight.target.updateMatrixWorld();
+            }
+        }
+
+        function updateHUD(elapsed) {
+            const totalSec = Math.floor(14 * 60 + 7 + elapsed);
+            const hrs = String(3 + Math.floor(totalSec / 3600)).padStart(2, '0');
+            const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+            const secs = String(totalSec % 60).padStart(2, '0');
+            document.getElementById('timestamp').textContent = `1994/08/14 ${hrs}:${mins}:${secs}`;
+
+            document.getElementById('coords').textContent =
+                `POS: X: ${player.position.x.toFixed(1)} | Z: ${player.position.z.toFixed(1)}`;
+        }
+
+        window.addEventListener('load', () => {
+            initScene();
+            animate();
+        });
+    </script>
+</body>
+</html>
